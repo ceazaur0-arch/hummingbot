@@ -189,22 +189,26 @@ class SpartaDefiAPI:
             raise SpartaDefiAPIError("SPARTA returned an incomplete or mismatched GMX typed-data preparation.")
         fee = result.get("feePayment")
         fee_calls = fee.get("calls") if isinstance(fee, Mapping) else None
-        if (
-            not isinstance(fee, Mapping)
-            or fee.get("requiredBeforeSubmit") is not True
-            or not isinstance(fee.get("token"), str)
-            or not re.fullmatch(r"0x[0-9a-fA-F]{40}", fee["token"])
-            or not isinstance(fee_calls, list)
-            or len(fee_calls) != 2
-            or any(
-                not isinstance(call, Mapping)
-                or call.get("to", "").lower() != fee["token"].lower()
-                or not isinstance(call.get("data"), str)
-                or not re.fullmatch(r"0xa9059cbb[0-9a-fA-F]{128}", call["data"])
-                for call in fee_calls
-            )
-        ):
-            raise SpartaDefiAPIError("SPARTA did not return the two required partner/SPARTA fee transfers.")
+        if request["kind"] == "increase":
+            if (
+                not isinstance(fee, Mapping)
+                or fee.get("requiredBeforeSubmit") is not True
+                or not isinstance(fee.get("token"), str)
+                or not re.fullmatch(r"0x[0-9a-fA-F]{40}", fee["token"])
+                or not isinstance(fee_calls, list)
+                or len(fee_calls) != 2
+                or any(
+                    not isinstance(call, Mapping)
+                    or not isinstance(call.get("to"), str)
+                    or call["to"].lower() != fee["token"].lower()
+                    or not isinstance(call.get("data"), str)
+                    or not re.fullmatch(r"0xa9059cbb[0-9a-fA-F]{128}", call["data"])
+                    for call in fee_calls
+                )
+            ):
+                raise SpartaDefiAPIError("SPARTA did not return the two required partner/SPARTA fee transfers.")
+        elif fee is not None:
+            raise SpartaDefiAPIError("SPARTA unexpectedly attached a fee to a GMX decrease order.")
         return result
 
     async def submit_evm_gmx_order(
