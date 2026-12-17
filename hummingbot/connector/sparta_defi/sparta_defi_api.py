@@ -190,7 +190,7 @@ class SpartaDefiAPI:
         return result
 
     async def submit_evm_gmx_order(
-        self, chain_id: int, from_address: str, request_id: str, signature: str
+        self, chain_id: int, from_address: str, request_id: str, signature: str, fee_tx_hashes: list[str]
     ) -> Dict[str, Any]:
         """Relay a locally generated EIP-712 signature; private keys are never sent."""
         if chain_id not in self.EVM_GMX_CHAIN_IDS:
@@ -201,10 +201,12 @@ class SpartaDefiAPI:
             raise ValueError("A valid GMX requestId is required.")
         if not re.fullmatch(r"0x[0-9a-fA-F]{130}", signature or ""):
             raise ValueError("A 65-byte EIP-712 signature is required.")
+        if not isinstance(fee_tx_hashes, list) or len(fee_tx_hashes) != 2 or any(not re.fullmatch(r"0x[0-9a-fA-F]{64}", h or "") for h in fee_tx_hashes) or fee_tx_hashes[0].lower() == fee_tx_hashes[1].lower():
+            raise ValueError("Two distinct confirmed fee-transfer transaction hashes are required.")
         return await self._request(
             "POST",
             "/api/v1/defi/evm/gmx/submit-order",
-            body={"chainId": chain_id, "from": from_address, "requestId": request_id, "signature": signature},
+            body={"chainId": chain_id, "from": from_address, "requestId": request_id, "signature": signature, "feeTxHashes": fee_tx_hashes},
         )
 
     async def get_evm_gmx_order_status(self, chain_id: int, request_id: str) -> Dict[str, Any]:
