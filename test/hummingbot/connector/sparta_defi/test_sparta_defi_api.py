@@ -49,6 +49,35 @@ class SpartaDefiAPITest(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual(kwargs["headers"]["x-api-key"], self.key)
 
+    async def test_solana_perps_positions_use_partner_read_route(self):
+        session = FakeSession({"dataList": []})
+        api = SpartaDefiAPI("https://provider.example", self.key, session=session)
+        result = await api.get_solana_perps_positions("11111111111111111111111111111111")
+        self.assertEqual(result, {"dataList": []})
+        self.assertTrue(session.calls[0][1].endswith(
+            "/api/v1/defi/perps/solana/positions"
+        ))
+        self.assertEqual(
+            session.calls[0][2]["params"]["walletAddress"],
+            "11111111111111111111111111111111",
+        )
+
+    async def test_lending_positions_use_provider_account_routes(self):
+        session = FakeSession({"positions": []})
+        api = SpartaDefiAPI("https://provider.example", self.key, session=session)
+        await api.get_kamino_positions("11111111111111111111111111111111")
+        self.assertTrue(session.calls[0][1].endswith(
+            "/api/v1/defi/lend/kamino/positions"
+        ))
+        await api.get_jupiter_borrow_positions("11111111111111111111111111111111")
+        self.assertTrue(session.calls[1][1].endswith(
+            "/api/v1/defi/lend/jupiter/borrow-positions"
+        ))
+
+    async def test_invented_transaction_status_route_is_not_exposed(self):
+        api = SpartaDefiAPI("https://provider.example", self.key)
+        self.assertFalse(hasattr(api, "transaction_status"))
+
     async def test_solana_perps_operation_requires_unsigned_transaction(self):
         session = FakeSession(
             {
