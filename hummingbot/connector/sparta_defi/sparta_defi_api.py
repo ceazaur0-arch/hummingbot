@@ -1,0 +1,170 @@
+"""Authenticated client for SPARTA's protocol-specific DeFi operation builders.
+
+This module only discovers markets and prepares unsigned operations. It never
+signs, broadcasts, or treats an unsigned operation as an executed trade.
+"""
+
+from __future__ import annotations
+
+import re
+from typing import Any, Dict, Mapping, Optional
+from urllib.parse import quote, urlencode, urlparse
+
+import aiohttp
+
+
+class SpartaDefiAPIError(IOError):
+    """Raised when SPARTA rejects a DeFi request or returns an invalid payload."""
+
+
+class SpartaDefiAPI:
+    SOLANA_ASSETS = {"SOL", "BTC", "ETH"}
+    SOLANA_LENDING = {"kamino", "jupiter/earn", "jupiter/borrow"}
+    SOLANA_PERPS = {"jupiter/perps"}
+    EVM_LENDING = {"aave", "venus"}
+    EVM_GMX_CHAIN_IDS = {42161, 43114}
+
+    def __init__(
+        self,
+        base_url: str,
+        api_key: str,
+        session: Optional[aiohttp.ClientSession] = None,
+        timeout_seconds: float = 20.0,
+    ) -> None:
+        parsed = urlparse(base_url)
+        if parsed.scheme not in {"http", "https"} or not parsed.netloc:
+            raise ValueError("SPARTA base_url must be an absolute HTTP(S) URL.")
+        if not re.fullmatch(r"spk_[A-Za-z0-9_-]{20,80}", api_key or ""):
+            raise ValueError("A valid SPARTA partner API key is required.")
+        if timeout_seconds <= 0:
+            raise ValueError("timeout_seconds must be positive.")
+        self._base_url = base_url.rstrip("/")
+        self._api_key = api_key
+        self._session = session
+        self._timeout = aiohttp.ClientTimeout(total=timeout_seconds)
+
+    async def _request(
+        self,
+        method: str,
+        path: str,
+        *,
+        params: Optional[Mapping[str, Any]] = None,
+        body: Optional[Mapping[str, Any]] = None,
+    ) -> Dict[str, Any]:
+        url = f"{self._base_url}{path}"
+        headers = {"Accept": "application/json", "x-api-key": self._api_key}
+        owns_session = self._session is None
+        session = self._session or aiohttp.ClientSession(timeout=self._timeout)
+        try:
+            async with session.request(
+                method,
+                url,
+                params=params,
+                json=dict(body) if body is not None else None,
+                headers=headers,
+                timeout=self._timeout,
+            ) as response:
+                payload = await response.json(content_type=None)
+                if response.status < 200 or response.status >= 300:
+                    detail = payload.get("error") if isinstance(payload, dict) else None
+                    raise SpartaDefiAPIError(
+                        str(detail or f"SPARTA DeFi request failed with HTTP {response.status}.")
+                    )
+                if not isinstance(payload, dict):
+                    raise SpartaDefiAPIError("SPARTA returned a non-object DeFi response.")
+                return payload
+        finally:
+            if owns_session:
+                await session.close()
+
+    async def discover(self) -> Dict[str, Any]:
+        """Fetch the public provider manifest; this does not enable trading."""
+        url = f"{self._base_url}/api/v1/discovery"
+        async with aiohttp.ClientSession(timeout=self._timeout) as session:
+            async with session.get(url, headers={"Accept": "application/json"}) as response:
+                payload = await response.json(content_type=None)
+                if response.status < 200 or response.status >= 300:
+                    raise SpartaDefiAPIError(f"SPARTA discovery failed with HTTP {response.status}.")
+                if not isinstance(payload, dict):
+                    raise SpartaDefiAPIError("SPARTA discovery returned an invalid response.")
+                return payload
+
+    async def get_solana_perps_market(self, asset: str) -> Dict[str, Any]:
+        symbol = asset.upper()
+        if symbol not in self.SOLANA_ASSETS:
+            raise ValueError("SPARTA Solana perps currently allow SOL, BTC and ETH market lookups.")
+        return await self._request("GET", f"/api/v1/defi/perps/solana/market/{quote(symbol)}")
+
+    async def get_solana_perps_candles(
+        self, asset: str, resolution: str = "1m"
+    ) -> Dict[str, Any]:
+        symbol = asset.upper()
+        if symbol not in self.SOLANA_ASSETS:
+            raise ValueError("SPARTA Solana perps currently allow SOL, BTC and ETH market lookups.")
+        if resolution not in {"1m", "5m", "15m", "1h", "4h", "1d"}:
+            raise ValueError("Unsupported SPARTA Solana perps candle resolution.")
+        return await self._request(
+            "GET",
+            f"/api/v1/defi/perps/solana/candles/{quote(symbol)}",
+            params={"resolution": resolution},
+        )
+
+    async def get_evm_perps_markets(self, chain_id: int) -> Dict[str, Any]:
+        if chain_id not in self.EVM_GMX_CHAIN_IDS:
+            raise ValueError("SPARTA GMX V2 market data is available on Arbitrum and Avalanche only.")
+        return await self._request(
+            "GET", "/api/v1/defi/perps/evm/markets", params={"chainId": chain_id}
+        )
+
+    async def operate_solana_perps(self, request: Mapping[str, Any]) -> Dict[str, Any]:
+        """Prepare a Jupiter Perps unsigned transaction; caller must verify and sign it."""
+        action = str(request.get("action", ""))
+        if action not in {
+            "open", "close", "change_collateral", "cancel_order",
+            "take_profit", "stop_loss",
+        }:
+            raise ValueError("Unsupported Jupiter Perps action.")
+        result = await self._request(
+            "POST", "/api/v1/defi/solana/jupiter/perps/operate", body=request
+        )
+        if not isinstance(result.get("transaction"), str) or not result["transaction"]:
+            raise SpartaDefiAPIError("SPARTA did not return an unsigned Solana transaction.")
+        if result.get("signing") != "user_wallet" or result.get("network") != "mainnet-beta":
+            raise SpartaDefiAPIError("SPARTA returned an unexpected signing or network mode.")
+        return result
+
+    async def operate_solana_lending(
+        self, protocol: str, request: Mapping[str, Any]
+    ) -> Dict[str, Any]:
+        """Prepare an unsigned Solana lending transaction; caller must verify and sign it."""
+        if protocol not in self.SOLANA_LENDING:
+            raise ValueError("Supported Solana lending providers: kamino, jupiter/earn, jupiter/borrow.")
+        result = await self._request(
+            "POST", f"/api/v1/defi/solana/{protocol}/operate", body=request
+        )
+        if not isinstance(result.get("transaction"), str) or not result["transaction"]:
+            raise SpartaDefiAPIError("SPARTA did not return an unsigned Solana lending transaction.")
+        if result.get("signing") != "user_wallet" or result.get("network") != "mainnet-beta":
+            raise SpartaDefiAPIError("SPARTA returned an unexpected signing or network mode.")
+        return result
+
+    async def operate_evm_lending(
+        self, protocol: str, request: Mapping[str, Any]
+    ) -> Dict[str, Any]:
+        """Prepare EVM lending calls; caller must validate and execute the full atomic batch."""
+        if protocol not in self.EVM_LENDING:
+            raise ValueError("Supported EVM lending providers: aave and venus.")
+        result = await self._request(
+            "POST", f"/api/v1/defi/evm/{protocol}/operate", body=request
+        )
+        calls = result.get("calls")
+        if not isinstance(calls, list) or not calls:
+            raise SpartaDefiAPIError("SPARTA did not return an executable EVM call list.")
+        if result.get("requiresAtomicBatch") is True and not result.get("atomicBatch"):
+            # Keep the full sequence intact; downstream code must use a batch-capable signer.
+            result["executionRequirement"] = "atomic_batch_required"
+        return result
+
+    async def close(self) -> None:
+        """Close an injected session if the caller owns its lifecycle elsewhere: no-op."""
+        return None
