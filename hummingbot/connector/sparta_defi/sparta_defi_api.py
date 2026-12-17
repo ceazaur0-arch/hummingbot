@@ -6,6 +6,8 @@ signs, broadcasts, or treats an unsigned operation as an executed trade.
 
 from __future__ import annotations
 
+import base64
+import binascii
 import re
 from typing import Any, Dict, Mapping, Optional
 from urllib.parse import quote, urlparse
@@ -192,8 +194,59 @@ class SpartaDefiAPI:
     async def get_venus_markets(self) -> Dict[str, Any]:
         return await self._request("GET", "/api/v1/defi/lend/evm/venus-markets")
 
+    @staticmethod
+    def _validate_operation_request(request: Mapping[str, Any]) -> None:
+        if not isinstance(request, Mapping) or not request:
+            raise ValueError("A non-empty operation request is required.")
+        forbidden = {"privatekey", "secretkey", "seed", "mnemonic", "signature"}
+        def walk(value: Any) -> None:
+            if isinstance(value, Mapping):
+                for key, child in value.items():
+                    if str(key).replace("_", "").lower() in forbidden:
+                        raise ValueError("Signing secrets and signatures must never be sent to SPARTA.")
+                    walk(child)
+            elif isinstance(value, (list, tuple)):
+                for child in value:
+                    walk(child)
+        walk(request)
+
+    @staticmethod
+    def _validate_unsigned_solana_transaction(result: Mapping[str, Any], label: str) -> None:
+        transaction = result.get("transaction")
+        if not isinstance(transaction, str) or not transaction:
+            raise SpartaDefiAPIError(f"SPARTA did not return an unsigned {label} transaction.")
+        try:
+            decoded = base64.b64decode(transaction, validate=True)
+        except (binascii.Error, ValueError) as exc:
+            raise SpartaDefiAPIError(f"SPARTA returned an invalid base64 {label} transaction.") from exc
+        if not decoded:
+            raise SpartaDefiAPIError(f"SPARTA returned an empty {label} transaction.")
+        if result.get("signing") != "user_wallet" or result.get("network") != "mainnet-beta":
+            raise SpartaDefiAPIError("SPARTA returned an unexpected signing or network mode.")
+
+    @staticmethod
+    def _validate_atomic_evm_calls(result: Mapping[str, Any]) -> None:
+        if result.get("atomicRequired") is not True:
+            raise SpartaDefiAPIError("EVM lending response did not require atomic batch execution.")
+        if result.get("signing") != "user_wallet":
+            raise SpartaDefiAPIError("EVM lending response did not require local user-wallet signing.")
+        calls = result.get("calls")
+        if not isinstance(calls, list) or not calls:
+            raise SpartaDefiAPIError("SPARTA did not return an executable EVM call list.")
+        for index, call in enumerate(calls):
+            if not isinstance(call, Mapping):
+                raise SpartaDefiAPIError(f"EVM lending call {index} is not an object.")
+            target, data, value = call.get("to"), call.get("data"), call.get("value", "0")
+            if not isinstance(target, str) or not re.fullmatch(r"0x[0-9a-fA-F]{40}", target):
+                raise SpartaDefiAPIError(f"EVM lending call {index} has an invalid target address.")
+            if not isinstance(data, str) or not re.fullmatch(r"0x(?:[0-9a-fA-F]{2})*", data):
+                raise SpartaDefiAPIError(f"EVM lending call {index} has invalid calldata.")
+            if not isinstance(value, (str, int)) or not re.fullmatch(r"(?:0x[0-9a-fA-F]+|[0-9]+)", str(value)):
+                raise SpartaDefiAPIError(f"EVM lending call {index} has an invalid native value.")
+
     async def operate_solana_perps(self, request: Mapping[str, Any]) -> Dict[str, Any]:
         """Prepare a Jupiter Perps unsigned transaction; caller must verify and sign it."""
+        self._validate_operation_request(request)
         action = str(request.get("action", ""))
         if action not in {
             "open", "close", "change_collateral", "cancel_order",
@@ -203,10 +256,7 @@ class SpartaDefiAPI:
         result = await self._request(
             "POST", "/api/v1/defi/solana/jupiter/perps/operate", body=request
         )
-        if not isinstance(result.get("transaction"), str) or not result["transaction"]:
-            raise SpartaDefiAPIError("SPARTA did not return an unsigned Solana transaction.")
-        if result.get("signing") != "user_wallet" or result.get("network") != "mainnet-beta":
-            raise SpartaDefiAPIError("SPARTA returned an unexpected signing or network mode.")
+        self._validate_unsigned_solana_transaction(result, "Solana perps")
         return result
 
     async def operate_solana_lending(
@@ -215,13 +265,11 @@ class SpartaDefiAPI:
         """Prepare an unsigned Solana lending transaction; caller must verify and sign it."""
         if protocol not in self.SOLANA_LENDING:
             raise ValueError("Supported Solana lending providers: kamino, jupiter/earn, jupiter/borrow.")
+        self._validate_operation_request(request)
         result = await self._request(
             "POST", f"/api/v1/defi/solana/{protocol}/operate", body=request
         )
-        if not isinstance(result.get("transaction"), str) or not result["transaction"]:
-            raise SpartaDefiAPIError("SPARTA did not return an unsigned Solana lending transaction.")
-        if result.get("signing") != "user_wallet" or result.get("network") != "mainnet-beta":
-            raise SpartaDefiAPIError("SPARTA returned an unexpected signing or network mode.")
+        self._validate_unsigned_solana_transaction(result, "Solana lending")
         return result
 
     async def operate_evm_lending(
@@ -230,15 +278,13 @@ class SpartaDefiAPI:
         """Prepare EVM lending calls; caller must validate and execute the full atomic batch."""
         if protocol not in self.EVM_LENDING:
             raise ValueError("Supported EVM lending providers: aave and venus.")
+        self._validate_operation_request(request)
         result = await self._request(
             "POST", f"/api/v1/defi/evm/{protocol}/operate", body=request
         )
-        calls = result.get("calls")
-        if not isinstance(calls, list) or not calls:
-            raise SpartaDefiAPIError("SPARTA did not return an executable EVM call list.")
-        if result.get("atomicRequired") is True:
-            # Preserve the full ordered call list; downstream code must use a batch-capable signer.
-            result["executionRequirement"] = "atomic_batch_required"
+        self._validate_atomic_evm_calls(result)
+        # Preserve order and require one atomic batch; sequential transactions are never a fallback.
+        result["executionRequirement"] = "atomic_batch_required"
         return result
 
     async def close(self) -> None:
