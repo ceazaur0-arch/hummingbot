@@ -219,8 +219,8 @@ class SpartaDefiAPI:
             raise ValueError("A valid GMX requestId is required.")
         if not re.fullmatch(r"0x[0-9a-fA-F]{130}", signature or ""):
             raise ValueError("A 65-byte EIP-712 signature is required.")
-        if not isinstance(fee_tx_hashes, list) or len(fee_tx_hashes) != 2 or any(not re.fullmatch(r"0x[0-9a-fA-F]{64}", h or "") for h in fee_tx_hashes) or fee_tx_hashes[0].lower() == fee_tx_hashes[1].lower():
-            raise ValueError("Two distinct confirmed fee-transfer transaction hashes are required.")
+        if not isinstance(fee_tx_hashes, list) or len(fee_tx_hashes) not in {0, 2} or any(not re.fullmatch(r"0x[0-9a-fA-F]{64}", h or "") for h in fee_tx_hashes) or (len(fee_tx_hashes) == 2 and fee_tx_hashes[0].lower() == fee_tx_hashes[1].lower()):
+            raise ValueError("Provide no fee hashes for a decrease or two distinct confirmed fee-transfer hashes for an increase.")
         return await self._request(
             "POST",
             "/api/v1/defi/evm/gmx/submit-order",
