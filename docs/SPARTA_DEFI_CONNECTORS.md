@@ -1,60 +1,63 @@
 # SPARTA DeFi integrations for Hummingbot
 
-This branch is the separate Client-side workstream. It must not be confused with the SPARTA spot Router connector in Hummingbot Gateway PR #780.
+This branch is a separate Hummingbot Client workstream. It is not part of the SPARTA spot Gateway connector PR #780.
 
-## Scope
+## Verified SPARTA provider capabilities
 
-Build two independently testable integrations:
+The SPARTA provider API branch `feat/sparta-bot-provider-api-final` currently exposes:
 
-1. **SPARTA perpetuals** — a Hummingbot Client derivative connector. It must implement market discovery, order-book/price data, order creation and cancellation, fills, balances, positions, leverage/margin, funding, liquidation/risk state, user-stream or reliable polling, and transaction reconciliation.
-2. **SPARTA lending** — a separate Hummingbot strategy/provider adapter. Hummingbot Gateway has no generic lending connector type, so lending must not be misrepresented as a Gateway connector. The adapter must expose supported supply, withdraw, borrow, repay, position and health/risk operations to a custom Hummingbot strategy.
+### Perpetuals
+- Solana Jupiter Perps operation builder: `POST /api/v1/defi/solana/jupiter/perps/operate`.
+- Solana market statistics and candles through the read-only DeFi manifest.
+- Solana wallet positions, limit orders and trade history are being added to the authenticated read-only manifest in SPARTA provider PR #32.
+- EVM GMX V2 market and wallet-position reads exist for Arbitrum (42161) and Avalanche (43114).
+- EVM GMX V2 order preparation, EIP-712 typed-data signing handoff, relay submission and order-status polling are implemented in the SPARTA web application using `@gmx-io/sdk/v2`, but are **not yet exposed as authenticated partner endpoints**.
 
-## Existing SPARTA provider API surface (from SPARTA provider API branch)
+### Lending
+- Solana Kamino: unsigned deposit, withdraw, borrow and repay transaction builder.
+- Solana Jupiter Earn: unsigned deposit and withdraw transaction builder.
+- Solana Jupiter Borrow: unsigned deposit, withdraw, borrow and repay transaction builder.
+- EVM Aave V3: unsigned ordered call list on chain IDs 1, 10, 137, 42161, 43114 and 8453. The provider marks `atomicRequired: true`.
+- EVM Venus: unsigned ordered call list on BNB Chain (56). The provider marks `atomicRequired: true`.
+- Solana Kamino/Jupiter and EVM market reads exist. Wallet-position reads are being added to the partner manifest in SPARTA provider PR #32.
 
-All partner endpoints require the server-side `x-api-key`. The API key is a partner credential, never a wallet private key.
-
-### Solana
-
-- Jupiter Perps operation builder: `POST /api/v1/defi/solana/jupiter/perps/operate`
-- Kamino lending: `POST /api/v1/defi/solana/kamino/operate`
-- Jupiter Earn: `POST /api/v1/defi/solana/jupiter/earn/operate`
-- Jupiter Borrow: `POST /api/v1/defi/solana/jupiter/borrow/operate`
-
-These return unsigned Solana transactions. The operator's Solana signer must sign locally; the connector must validate the returned payer, required signer set, approved programs, fee transfers, simulation result and transaction expiry before broadcast.
-
-### EVM lending
-
-- Aave V3: `POST /api/v1/defi/evm/aave/operate`
-- Venus: `POST /api/v1/defi/evm/venus/operate`
-
-These return unsigned EVM call lists. Where `requiresAtomicBatch` is true, the complete call list must be executed atomically. Never execute only the lending call or only the fee calls. The integration must validate chain ID, targets, selectors, token approvals, amounts, fee recipients and simulation before requesting a wallet signature.
-
-### EVM perpetuals — missing partner execution surface
-
-SPARTA's web application currently uses GMX V2 SDK order preparation, EIP-712 signing and Express relay submission on Arbitrum and Avalanche. The provider API branch exposes GMX market/position reads, but it does **not** yet expose a complete authenticated GMX partner order-preparation/status API. Do not claim EVM GMX perps are integrated until this is added and verified.
-
-Solana Velocity perps are also not currently exposed as a partner operation endpoint; the current partner perps action is Jupiter Perps.
+The partner API never signs or broadcasts transactions. Solana operations return unsigned transactions. EVM lending returns calls that must be executed as one atomic wallet batch. The API key is a partner credential and must never be treated as a user signing key.
 
 ## Hummingbot architecture boundary
 
-- Gateway PR #780 remains spot swaps only (EVM and Solana).
-- Perpetuals belong in Hummingbot Client's derivative connector architecture, not Gateway's Router registration.
-- Lending is a separate custom strategy/provider adapter; it is not a standard Gateway connector category.
-- The Hummingbot Client connector must never send private keys to SPARTA. It must sign locally and use idempotency/reconciliation to avoid duplicate orders or transactions.
+- **Spot swaps:** Hummingbot Gateway Router connector, separate from this branch.
+- **Perpetuals:** A native Hummingbot Client derivative connector is required. It must implement market data/order book semantics, funding, account state, positions, order submission, cancellation, fills, status reconciliation and risk checks.
+- **Lending:** A custom Hummingbot Client strategy/provider adapter is required. Gateway does not define a generic lending connector. The adapter must track supply/debt positions and health factors, and it must support atomic EVM call execution.
 
-## Release gates
+## Work in this branch
 
-Do not mark either integration production-ready until:
+- Authenticated SPARTA API client for verified DeFi market, position and unsigned-operation routes.
+- Initial API contract tests.
+- This file documents the provider contract and release gates.
 
-- API schemas and supported networks are confirmed against the SPARTA provider implementation.
-- Signing and broadcast are local to the operator-controlled wallet.
-- Market/account state is reconciled with on-chain receipts and protocol state.
-- Duplicate submission, timeout, pending, partial fill, cancellation and reverted-transaction paths are tested.
-- Lending health-factor / collateral checks are enforced before signing.
-- Fees are included exactly once, and failed/unsigned actions are never counted as executed volume.
-- Unit tests, connector tests and end-to-end tests pass on supported networks.
-- Documentation lists actual network/protocol support and explicit exclusions.
+**This is not yet a completed perps connector or lending strategy adapter.** It must not be presented to Hummingbot maintainers as production-ready.
 
-## Current status
+## Blocking work before maintainer submission
 
-This file records the verified integration contract and blockers. It is not itself a completed connector. The branch must add the actual derivative connector, lending adapter, tests and documentation before a maintainer-ready pull request is opened.
+1. **Solana perps connector:** Build an actual Hummingbot `PerpetualDerivativePyBase` implementation and data source. Do not fabricate an order book from indicative prices. Use Jupiter Perps mark/candle data only for supported market data, and explicitly gate strategies until a defensible executable price/depth model is available. Add local Solana signing, broadcast, signature confirmation, position/order/trade reconciliation, fee accounting and liquidation/risk checks.
+2. **EVM GMX partner API:** Add authenticated partner endpoints to SPARTA for market/order preparation, typed-data payload, signed order relay submission, idempotency and order-status reconciliation. The existing first-party browser flow is not an API contract for external bot platforms. The Python connector must sign typed data locally and never send private keys to SPARTA.
+3. **Lending strategy adapter:** Implement local Solana transaction signing and confirmation, plus EVM atomic batch execution. EVM Aave/Venus calls must fail closed unless the configured signer can guarantee one atomic batch; sequential independent transactions are not an acceptable substitute. Track positions and health factors after every confirmed action.
+4. **Tests:** Add deterministic unit tests, mocked provider-contract tests, signer/serialization tests, duplicate-submit and timeout tests, liquidation/health-factor guard tests, and devnet/testnet end-to-end tests where supported. Run the Hummingbot test suite and type/lint checks.
+5. **Registration and docs:** Register the derivative connector with Hummingbot Client's connector/config discovery and document the custom lending strategy. Keep unsupported networks/actions disabled.
+
+## Security and execution invariants
+
+- Never send private keys or seed phrases to SPARTA.
+- Never broadcast an unsigned operation.
+- Never count a quote, unsigned transaction, failed transaction or unconfirmed relay as executed volume.
+- Never submit an uncertain transaction/order a second time until the original request is reconciled.
+- Verify chain/network, signer address, approved program/contract targets, token, amount, allowance, fee recipients and minimum output before signing.
+- Do not bypass the EVM `atomicRequired` response. If atomic execution is unavailable, do not send any call.
+- Enforce collateral and health-factor constraints before borrow, withdraw or position increases.
+- Keep perps, lending and spot-swap support separately advertised.
+
+## Submission status
+
+Branch: `feat/sparta-defi-connectors`
+
+No Hummingbot Client PR has been opened. This branch contains API groundwork and tests only. A maintainer merge must be the final step **after** the implementation and automated checks are complete; it is not the only remaining step today.
