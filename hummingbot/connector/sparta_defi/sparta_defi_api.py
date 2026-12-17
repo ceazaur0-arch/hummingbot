@@ -160,8 +160,8 @@ class SpartaDefiAPI:
         calls = result.get("calls")
         if not isinstance(calls, list) or not calls:
             raise SpartaDefiAPIError("SPARTA did not return an executable EVM call list.")
-        if result.get("requiresAtomicBatch") is True and not result.get("atomicBatch"):
-            # Keep the full sequence intact; downstream code must use a batch-capable signer.
+        if result.get("atomicRequired") is True:
+            # Preserve the full ordered call list; downstream code must use a batch-capable signer.
             result["executionRequirement"] = "atomic_batch_required"
         return result
 
