@@ -230,7 +230,7 @@ class SpartaDefiAPITest(unittest.IsolatedAsyncioTestCase):
         api = SpartaDefiAPI("https://provider.example", self.key)
         with self.assertRaises(ValueError):
             await api.submit_evm_gmx_order(
-                42161, "0x" + "1" * 40, "request-1", "0x" + "a" * 130, []
+                42161, "0x" + "1" * 40, "request-1", "0x" + "a" * 130, ["0x" + "b" * 64]
             )
 
     async def test_gmx_order_status_uses_request_id(self):
