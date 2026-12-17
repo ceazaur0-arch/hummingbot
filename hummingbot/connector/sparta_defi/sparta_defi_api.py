@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import re
 from typing import Any, Dict, Mapping, Optional
-from urllib.parse import quote, urlencode, urlparse
+from urllib.parse import quote, urlparse
 
 import aiohttp
 
@@ -96,7 +96,7 @@ class SpartaDefiAPI:
         return await self._request("GET", f"/api/v1/defi/perps/solana/market/{quote(symbol)}")
 
     async def get_solana_perps_candles(
-        self, asset: str, resolution: str = "1m"
+        self, asset: str, resolution: str = "5m"
     ) -> Dict[str, Any]:
         symbol = asset.upper()
         if symbol not in self.SOLANA_ASSETS:
@@ -109,11 +109,43 @@ class SpartaDefiAPI:
             params={"resolution": resolution},
         )
 
+    async def get_solana_perps_positions(self, wallet: str) -> Dict[str, Any]:
+        if not re.fullmatch(r"[1-9A-HJ-NP-Za-km-z]{32,44}", wallet or ""):
+            raise ValueError("A valid Solana wallet address is required.")
+        return await self._request(
+            "GET", "/api/v1/defi/perps/solana/positions", params={"walletAddress": wallet}
+        )
+
+    async def get_solana_perps_orders(self, wallet: str) -> Dict[str, Any]:
+        if not re.fullmatch(r"[1-9A-HJ-NP-Za-km-z]{32,44}", wallet or ""):
+            raise ValueError("A valid Solana wallet address is required.")
+        return await self._request(
+            "GET", "/api/v1/defi/perps/solana/orders", params={"walletAddress": wallet}
+        )
+
+    async def get_solana_perps_trades(self, wallet: str) -> Dict[str, Any]:
+        if not re.fullmatch(r"[1-9A-HJ-NP-Za-km-z]{32,44}", wallet or ""):
+            raise ValueError("A valid Solana wallet address is required.")
+        return await self._request(
+            "GET", "/api/v1/defi/perps/solana/trades", params={"walletAddress": wallet}
+        )
+
     async def get_evm_perps_markets(self, chain_id: int) -> Dict[str, Any]:
         if chain_id not in self.EVM_GMX_CHAIN_IDS:
             raise ValueError("SPARTA GMX V2 market data is available on Arbitrum and Avalanche only.")
         return await self._request(
             "GET", "/api/v1/defi/perps/evm/markets", params={"chainId": chain_id}
+        )
+
+    async def get_evm_perps_positions(self, chain_id: int, address: str) -> Dict[str, Any]:
+        if chain_id not in self.EVM_GMX_CHAIN_IDS:
+            raise ValueError("SPARTA GMX V2 positions are available on Arbitrum and Avalanche only.")
+        if not re.fullmatch(r"0x[0-9a-fA-F]{40}", address or ""):
+            raise ValueError("A valid EVM wallet address is required.")
+        return await self._request(
+            "GET",
+            "/api/v1/defi/perps/evm/positions",
+            params={"chainId": chain_id, "address": address},
         )
 
     async def get_kamino_markets(self) -> Dict[str, Any]:
@@ -122,11 +154,32 @@ class SpartaDefiAPI:
     async def get_kamino_reserves(self) -> Dict[str, Any]:
         return await self._request("GET", "/api/v1/defi/lend/kamino/reserves")
 
+    async def get_kamino_positions(self, wallet: str) -> Dict[str, Any]:
+        if not re.fullmatch(r"[1-9A-HJ-NP-Za-km-z]{32,44}", wallet or ""):
+            raise ValueError("A valid Solana wallet address is required.")
+        return await self._request(
+            "GET", "/api/v1/defi/lend/kamino/positions", params={"wallet": wallet}
+        )
+
     async def get_jupiter_earn_tokens(self) -> Dict[str, Any]:
         return await self._request("GET", "/api/v1/defi/lend/jupiter/earn-tokens")
 
+    async def get_jupiter_earn_positions(self, wallet: str) -> Dict[str, Any]:
+        if not re.fullmatch(r"[1-9A-HJ-NP-Za-km-z]{32,44}", wallet or ""):
+            raise ValueError("A valid Solana wallet address is required.")
+        return await self._request(
+            "GET", "/api/v1/defi/lend/jupiter/earn-positions", params={"wallet": wallet}
+        )
+
     async def get_jupiter_borrow_vaults(self) -> Dict[str, Any]:
         return await self._request("GET", "/api/v1/defi/lend/jupiter/vaults")
+
+    async def get_jupiter_borrow_positions(self, wallet: str) -> Dict[str, Any]:
+        if not re.fullmatch(r"[1-9A-HJ-NP-Za-km-z]{32,44}", wallet or ""):
+            raise ValueError("A valid Solana wallet address is required.")
+        return await self._request(
+            "GET", "/api/v1/defi/lend/jupiter/borrow-positions", params={"wallet": wallet}
+        )
 
     async def get_aave_markets(self, chain_id: int) -> Dict[str, Any]:
         supported = {1, 10, 137, 42161, 43114, 8453}
@@ -138,15 +191,6 @@ class SpartaDefiAPI:
 
     async def get_venus_markets(self) -> Dict[str, Any]:
         return await self._request("GET", "/api/v1/defi/lend/evm/venus-markets")
-
-    async def transaction_status(self, network: str | int, reference: str) -> Dict[str, Any]:
-        if network != "solana" and (not isinstance(network, int) or network <= 0):
-            raise ValueError("network must be 'solana' or a positive EVM chain ID.")
-        if not reference or len(reference) > 128:
-            raise ValueError("A valid transaction signature/hash is required.")
-        return await self._request(
-            "GET", f"/api/v1/transactions/{network}/{quote(reference, safe='')}"
-        )
 
     async def operate_solana_perps(self, request: Mapping[str, Any]) -> Dict[str, Any]:
         """Prepare a Jupiter Perps unsigned transaction; caller must verify and sign it."""
