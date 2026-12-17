@@ -88,7 +88,7 @@ class SpartaDefiAPITest(unittest.IsolatedAsyncioTestCase):
         )
         api = SpartaDefiAPI("https://provider.example", self.key, session=session)
         result = await api.operate_solana_perps({"action": "open"})
-        self.assertEqual(result["transaction"], "base64-unsigned")
+        self.assertEqual(result["transaction"], "dHJhbnNhY3Rpb24=")
         self.assertEqual(session.calls[0][0], "POST")
         self.assertTrue(session.calls[0][1].endswith(
             "/api/v1/defi/solana/jupiter/perps/operate"
@@ -97,7 +97,7 @@ class SpartaDefiAPITest(unittest.IsolatedAsyncioTestCase):
     async def test_solana_perps_operation_rejects_unexpected_signing_mode(self):
         session = FakeSession(
             {
-                "transaction": "base64-unsigned",
+                "transaction": "dHJhbnNhY3Rpb24=",
                 "network": "mainnet-beta",
                 "signing": "server_wallet",
             }
