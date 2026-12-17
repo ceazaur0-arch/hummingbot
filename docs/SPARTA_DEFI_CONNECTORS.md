@@ -11,7 +11,9 @@ The SPARTA provider API branch `feat/sparta-bot-provider-api-final` currently ex
 - Solana market statistics and candles through the read-only DeFi manifest.
 - Solana wallet positions, limit orders and trade history are being added to the authenticated read-only manifest in SPARTA provider PR #32.
 - EVM GMX V2 market and wallet-position reads exist for Arbitrum (42161) and Avalanche (43114).
-- EVM GMX V2 order preparation, EIP-712 typed-data signing handoff, relay submission and order-status polling are implemented in the SPARTA web application using `@gmx-io/sdk/v2`, but are **not yet exposed as authenticated partner endpoints**.
+- EVM GMX V2 now has authenticated partner endpoints: `GET /api/v1/defi/evm/gmx/markets`, `GET /positions`, `POST /prepare-order`, `POST /submit-order`, and `GET /order-status` under `/api/v1/defi/evm/gmx/`.
+- Order preparation returns GMX Express EIP-712 typed data. Hummingbot signs locally; SPARTA never receives private keys. Relay submission is scoped to the partner API key, prepared request ID, wallet and chain, and has a one-time submission guard.
+- GMX order submission requires two confirmed USDC fee transfers: 65% to the configured partner wallet and 35% to the SPARTA perps fee wallet. SPARTA verifies both on-chain transfer logs before relaying the signed order.
 
 ### Lending
 - Solana Kamino: unsigned deposit, withdraw, borrow and repay transaction builder.
@@ -31,7 +33,7 @@ The partner API never signs or broadcasts transactions. Solana operations return
 
 ## Work in this branch
 
-- Authenticated SPARTA API client for verified DeFi market, position and unsigned-operation routes.
+- Authenticated SPARTA API client for verified DeFi market, position and unsigned-operation routes, including GMX V2 typed-data preparation, fee-transfer verification handoff, signed relay submission and status polling.
 - Initial API contract tests.
 - This file documents the provider contract and release gates.
 
@@ -40,7 +42,7 @@ The partner API never signs or broadcasts transactions. Solana operations return
 ## Blocking work before maintainer submission
 
 1. **Solana perps connector:** Build an actual Hummingbot `PerpetualDerivativePyBase` implementation and data source. Do not fabricate an order book from indicative prices. Use Jupiter Perps mark/candle data only for supported market data, and explicitly gate strategies until a defensible executable price/depth model is available. Add local Solana signing, broadcast, signature confirmation, position/order/trade reconciliation, fee accounting and liquidation/risk checks.
-2. **EVM GMX partner API:** Add authenticated partner endpoints to SPARTA for market/order preparation, typed-data payload, signed order relay submission, idempotency and order-status reconciliation. The existing first-party browser flow is not an API contract for external bot platforms. The Python connector must sign typed data locally and never send private keys to SPARTA.
+2. **EVM GMX connector execution:** The authenticated SPARTA partner API is now implemented for market/position reads, typed-data order preparation, local-signing handoff, fee verification, relay submission and status polling. Hummingbot still needs to implement the native EVM signer flow: prepare order, locally sign returned EIP-712 data, send and confirm both USDC fee transfers, submit once, and reconcile uncertain status before any retry.
 3. **Lending strategy adapter:** Implement local Solana transaction signing and confirmation, plus EVM atomic batch execution. EVM Aave/Venus calls must fail closed unless the configured signer can guarantee one atomic batch; sequential independent transactions are not an acceptable substitute. Track positions and health factors after every confirmed action.
 4. **Tests:** Add deterministic unit tests, mocked provider-contract tests, signer/serialization tests, duplicate-submit and timeout tests, liquidation/health-factor guard tests, and devnet/testnet end-to-end tests where supported. Run the Hummingbot test suite and type/lint checks.
 5. **Registration and docs:** Register the derivative connector with Hummingbot Client's connector/config discovery and document the custom lending strategy. Keep unsupported networks/actions disabled.
