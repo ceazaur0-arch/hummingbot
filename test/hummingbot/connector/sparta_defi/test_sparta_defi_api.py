@@ -171,6 +171,60 @@ class SpartaDefiAPITest(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(SpartaDefiAPIError):
             await api.operate_evm_lending("venus", {"action": "supply"})
 
+    async def test_gmx_markets_use_authenticated_partner_api_route(self):
+        session = FakeSession({"provider": "gmx-v2", "chainId": 42161, "markets": []})
+        api = SpartaDefiAPI("https://provider.example", self.key, session=session)
+        await api.get_evm_perps_markets(42161)
+        method, url, kwargs = session.calls[0]
+        self.assertEqual(method, "GET")
+        self.assertTrue(url.endswith("/api/v1/defi/evm/gmx/markets"))
+        self.assertEqual(kwargs["params"]["chainId"], 42161)
+
+    async def test_gmx_prepare_order_requires_typed_data_and_wallet_match(self):
+        wallet = "0x" + "1" * 40
+        session = FakeSession({
+            "provider": "gmx-v2", "chainId": 42161, "from": wallet,
+            "requestId": "request-1", "idempotencyKey": "idem-1",
+            "payloadType": "typed-data",
+            "payload": {"batchParams": {"x": "1"}, "relayParams": {"y": "2"}},
+        })
+        api = SpartaDefiAPI("https://provider.example", self.key, session=session)
+        result = await api.prepare_evm_gmx_order({
+            "chainId": 42161, "from": wallet, "kind": "increase",
+            "direction": "long", "symbol": "BTC/USD", "sizeUsd": "1000000000000000000000000000000",
+            "collateralToken": "USDC", "collateralAmount": "20000000",
+        })
+        self.assertEqual(result["requestId"], "request-1")
+        self.assertTrue(session.calls[0][1].endswith("/api/v1/defi/evm/gmx/prepare-order"))
+        self.assertEqual(session.calls[0][2]["json"]["from"], wallet)
+
+    async def test_gmx_prepare_order_rejects_signing_secrets(self):
+        api = SpartaDefiAPI("https://provider.example", self.key)
+        with self.assertRaises(ValueError):
+            await api.prepare_evm_gmx_order({
+                "chainId": 42161, "from": "0x" + "1" * 40,
+                "kind": "increase", "direction": "long", "symbol": "BTC",
+                "sizeUsd": "1000", "collateralToken": "USDC",
+                "collateralAmount": "1000", "private_key": "must-not-leave",
+            })
+
+    async def test_gmx_submit_order_sends_signature_not_private_key(self):
+        session = FakeSession({"provider": "gmx-v2", "requestId": "request-1", "status": "pending"})
+        api = SpartaDefiAPI("https://provider.example", self.key, session=session)
+        await api.submit_evm_gmx_order(42161, "0x" + "1" * 40, "request-1", "0x" + "a" * 130)
+        method, url, kwargs = session.calls[0]
+        self.assertEqual(method, "POST")
+        self.assertTrue(url.endswith("/api/v1/defi/evm/gmx/submit-order"))
+        self.assertEqual(kwargs["json"]["signature"], "0x" + "a" * 130)
+        self.assertNotIn("private_key", kwargs["json"])
+
+    async def test_gmx_order_status_uses_request_id(self):
+        session = FakeSession({"provider": "gmx-v2", "requestId": "request-1", "status": {"status": "executed"}})
+        api = SpartaDefiAPI("https://provider.example", self.key, session=session)
+        await api.get_evm_gmx_order_status(43114, "request-1")
+        self.assertTrue(session.calls[0][1].endswith("/api/v1/defi/evm/gmx/order-status"))
+        self.assertEqual(session.calls[0][2]["params"]["requestId"], "request-1")
+
     async def test_unsupported_evm_perps_chain_is_rejected(self):
         api = SpartaDefiAPI("https://provider.example", self.key)
         with self.assertRaises(ValueError):
