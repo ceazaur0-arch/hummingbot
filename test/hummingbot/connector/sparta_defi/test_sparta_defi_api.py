@@ -81,7 +81,7 @@ class SpartaDefiAPITest(unittest.IsolatedAsyncioTestCase):
     async def test_solana_perps_operation_requires_unsigned_transaction(self):
         session = FakeSession(
             {
-                "transaction": "base64-unsigned",
+                "transaction": "dHJhbnNhY3Rpb24=",
                 "network": "mainnet-beta",
                 "signing": "user_wallet",
             }
@@ -132,6 +132,41 @@ class SpartaDefiAPITest(unittest.IsolatedAsyncioTestCase):
 
     async def test_evm_lending_rejects_empty_call_list(self):
         session = FakeSession({"calls": []})
+        api = SpartaDefiAPI("https://provider.example", self.key, session=session)
+        with self.assertRaises(SpartaDefiAPIError):
+            await api.operate_evm_lending("venus", {"action": "supply"})
+
+    async def test_solana_perps_operation_rejects_invalid_base64(self):
+        session = FakeSession({
+            "transaction": "not base64!",
+            "network": "mainnet-beta",
+            "signing": "user_wallet",
+        })
+        api = SpartaDefiAPI("https://provider.example", self.key, session=session)
+        with self.assertRaises(SpartaDefiAPIError):
+            await api.operate_solana_perps({"action": "open"})
+
+    async def test_operation_request_rejects_private_key_material(self):
+        api = SpartaDefiAPI("https://provider.example", self.key)
+        with self.assertRaises(ValueError):
+            await api.operate_solana_perps({"action": "open", "private_key": "never-send-this"})
+
+    async def test_evm_lending_rejects_non_atomic_response(self):
+        session = FakeSession({
+            "calls": [{"to": "0x" + "1" * 40, "data": "0x1234", "value": "0"}],
+            "atomicRequired": False,
+            "signing": "user_wallet",
+        })
+        api = SpartaDefiAPI("https://provider.example", self.key, session=session)
+        with self.assertRaises(SpartaDefiAPIError):
+            await api.operate_evm_lending("aave", {"action": "supply"})
+
+    async def test_evm_lending_rejects_malformed_call_target(self):
+        session = FakeSession({
+            "calls": [{"to": "not-an-address", "data": "0x1234", "value": "0"}],
+            "atomicRequired": True,
+            "signing": "user_wallet",
+        })
         api = SpartaDefiAPI("https://provider.example", self.key, session=session)
         with self.assertRaises(SpartaDefiAPIError):
             await api.operate_evm_lending("venus", {"action": "supply"})
