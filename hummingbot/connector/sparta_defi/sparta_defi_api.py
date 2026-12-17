@@ -165,12 +165,12 @@ class SpartaDefiAPI:
             raise ValueError("GMX direction must be long or short.")
         if not isinstance(request.get("symbol"), str) or not request["symbol"].strip():
             raise ValueError("A GMX market symbol is required.")
-        if not isinstance(request.get("sizeUsd"), str) or not re.fullmatch(r"\\d{1,78}", request["sizeUsd"]) or int(request["sizeUsd"]) <= 0:
+        if not isinstance(request.get("sizeUsd"), str) or not re.fullmatch(r"\d{1,78}", request["sizeUsd"]) or int(request["sizeUsd"]) <= 0:
             raise ValueError("sizeUsd must be a positive integer in GMX USD-30 units.")
         if request["kind"] == "increase":
             if request.get("collateralToken") != "USDC":
                 raise ValueError("GMX increase orders currently require USDC collateral.")
-            if not isinstance(request.get("collateralAmount"), str) or not re.fullmatch(r"\\d{1,78}", request["collateralAmount"]) or int(request["collateralAmount"]) <= 0:
+            if not isinstance(request.get("collateralAmount"), str) or not re.fullmatch(r"\d{1,78}", request["collateralAmount"]) or int(request["collateralAmount"]) <= 0:
                 raise ValueError("collateralAmount must be positive USDC base units.")
         result = await self._request(
             "POST", "/api/v1/defi/evm/gmx/prepare-order", body=request
