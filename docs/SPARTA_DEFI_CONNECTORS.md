@@ -13,7 +13,7 @@ The SPARTA provider API branch `feat/sparta-bot-provider-api-final` currently ex
 - EVM GMX V2 market and wallet-position reads exist for Arbitrum (42161) and Avalanche (43114).
 - EVM GMX V2 now has authenticated partner endpoints: `GET /api/v1/defi/evm/gmx/markets`, `GET /positions`, `POST /prepare-order`, `POST /submit-order`, and `GET /order-status` under `/api/v1/defi/evm/gmx/`.
 - Order preparation returns GMX Express EIP-712 typed data. Hummingbot signs locally; SPARTA never receives private keys. Relay submission is scoped to the partner API key, prepared request ID, wallet and chain, and has a one-time submission guard.
-- GMX order submission requires two confirmed USDC fee transfers: 65% to the configured partner wallet and 35% to the SPARTA perps fee wallet. SPARTA verifies both on-chain transfer logs before relaying the signed order.
+- GMX position increases require two confirmed USDC fee transfers: 65% to the configured partner wallet and 35% to the SPARTA perps fee wallet. SPARTA verifies both on-chain transfer logs before relaying the signed order. Position decreases do not incur this opening fee.
 
 ### Lending
 - Solana Kamino: unsigned deposit, withdraw, borrow and repay transaction builder.
@@ -23,7 +23,7 @@ The SPARTA provider API branch `feat/sparta-bot-provider-api-final` currently ex
 - EVM Venus: unsigned ordered call list on BNB Chain (56). The provider marks `atomicRequired: true`.
 - Solana Kamino/Jupiter and EVM market reads exist. Wallet-position reads are being added to the partner manifest in SPARTA provider PR #32.
 
-The partner API never signs or broadcasts transactions. Solana operations return unsigned transactions. EVM lending returns calls that must be executed as one atomic wallet batch. The API key is a partner credential and must never be treated as a user signing key.
+The partner API never signs transactions or receives private keys. It returns unsigned Solana/EVM operations and can relay locally signed GMX orders after fee verification. Solana operations return unsigned transactions. EVM lending returns calls that must be executed as one atomic wallet batch. The API key is a partner credential and must never be treated as a user signing key.
 
 ## Hummingbot architecture boundary
 
