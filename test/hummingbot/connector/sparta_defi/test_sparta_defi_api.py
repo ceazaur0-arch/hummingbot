@@ -205,6 +205,22 @@ class SpartaDefiAPITest(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(session.calls[0][1].endswith("/api/v1/defi/evm/gmx/prepare-order"))
         self.assertEqual(session.calls[0][2]["json"]["from"], wallet)
 
+    async def test_gmx_decrease_preparation_does_not_require_opening_fee(self):
+        wallet = "0x" + "1" * 40
+        session = FakeSession({
+            "provider": "gmx-v2", "chainId": 42161, "from": wallet,
+            "requestId": "close-request", "idempotencyKey": "close-idem",
+            "payloadType": "typed-data",
+            "payload": {"batchParams": {"x": "1"}, "relayParams": {"y": "2"}},
+            "feePayment": None,
+        })
+        api = SpartaDefiAPI("https://provider.example", self.key, session=session)
+        result = await api.prepare_evm_gmx_order({
+            "chainId": 42161, "from": wallet, "kind": "decrease",
+            "direction": "long", "symbol": "BTC/USD", "sizeUsd": "1000000000000000000000000000000",
+        })
+        self.assertIsNone(result["feePayment"])
+
     async def test_gmx_prepare_order_rejects_signing_secrets(self):
         api = SpartaDefiAPI("https://provider.example", self.key)
         with self.assertRaises(ValueError):
