@@ -116,6 +116,38 @@ class SpartaDefiAPI:
             "GET", "/api/v1/defi/perps/evm/markets", params={"chainId": chain_id}
         )
 
+    async def get_kamino_markets(self) -> Dict[str, Any]:
+        return await self._request("GET", "/api/v1/defi/lend/kamino/markets")
+
+    async def get_kamino_reserves(self) -> Dict[str, Any]:
+        return await self._request("GET", "/api/v1/defi/lend/kamino/reserves")
+
+    async def get_jupiter_earn_tokens(self) -> Dict[str, Any]:
+        return await self._request("GET", "/api/v1/defi/lend/jupiter/earn-tokens")
+
+    async def get_jupiter_borrow_vaults(self) -> Dict[str, Any]:
+        return await self._request("GET", "/api/v1/defi/lend/jupiter/vaults")
+
+    async def get_aave_markets(self, chain_id: int) -> Dict[str, Any]:
+        supported = {1, 10, 137, 42161, 43114, 8453}
+        if chain_id not in supported:
+            raise ValueError("SPARTA Aave V3 partner market data is not enabled on this EVM network.")
+        return await self._request(
+            "GET", "/api/v1/defi/lend/evm/aave-markets", params={"chainId": chain_id}
+        )
+
+    async def get_venus_markets(self) -> Dict[str, Any]:
+        return await self._request("GET", "/api/v1/defi/lend/evm/venus-markets")
+
+    async def transaction_status(self, network: str | int, reference: str) -> Dict[str, Any]:
+        if network != "solana" and (not isinstance(network, int) or network <= 0):
+            raise ValueError("network must be 'solana' or a positive EVM chain ID.")
+        if not reference or len(reference) > 128:
+            raise ValueError("A valid transaction signature/hash is required.")
+        return await self._request(
+            "GET", f"/api/v1/transactions/{network}/{quote(reference, safe='')}"
+        )
+
     async def operate_solana_perps(self, request: Mapping[str, Any]) -> Dict[str, Any]:
         """Prepare a Jupiter Perps unsigned transaction; caller must verify and sign it."""
         action = str(request.get("action", ""))
