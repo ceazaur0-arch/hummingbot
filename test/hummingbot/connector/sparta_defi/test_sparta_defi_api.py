@@ -187,6 +187,13 @@ class SpartaDefiAPITest(unittest.IsolatedAsyncioTestCase):
             "requestId": "request-1", "idempotencyKey": "idem-1",
             "payloadType": "typed-data",
             "payload": {"batchParams": {"x": "1"}, "relayParams": {"y": "2"}},
+            "feePayment": {
+                "token": "0xaf88d065e77c8cC2239327C5EDb3A432268e5831", "requiredBeforeSubmit": True,
+                "calls": [
+                    {"to": "0xaf88d065e77c8cC2239327C5EDb3A432268e5831", "data": "0xa9059cbb" + "1" * 128, "value": "0"},
+                    {"to": "0xaf88d065e77c8cC2239327C5EDb3A432268e5831", "data": "0xa9059cbb" + "2" * 128, "value": "0"},
+                ],
+            },
         })
         api = SpartaDefiAPI("https://provider.example", self.key, session=session)
         result = await api.prepare_evm_gmx_order({
@@ -211,12 +218,20 @@ class SpartaDefiAPITest(unittest.IsolatedAsyncioTestCase):
     async def test_gmx_submit_order_sends_signature_not_private_key(self):
         session = FakeSession({"provider": "gmx-v2", "requestId": "request-1", "status": "pending"})
         api = SpartaDefiAPI("https://provider.example", self.key, session=session)
-        await api.submit_evm_gmx_order(42161, "0x" + "1" * 40, "request-1", "0x" + "a" * 130)
+        await api.submit_evm_gmx_order(42161, "0x" + "1" * 40, "request-1", "0x" + "a" * 130, ["0x" + "b" * 64, "0x" + "c" * 64])
         method, url, kwargs = session.calls[0]
         self.assertEqual(method, "POST")
         self.assertTrue(url.endswith("/api/v1/defi/evm/gmx/submit-order"))
         self.assertEqual(kwargs["json"]["signature"], "0x" + "a" * 130)
+        self.assertEqual(len(kwargs["json"]["feeTxHashes"]), 2)
         self.assertNotIn("private_key", kwargs["json"])
+
+    async def test_gmx_submit_rejects_missing_fee_receipts(self):
+        api = SpartaDefiAPI("https://provider.example", self.key)
+        with self.assertRaises(ValueError):
+            await api.submit_evm_gmx_order(
+                42161, "0x" + "1" * 40, "request-1", "0x" + "a" * 130, []
+            )
 
     async def test_gmx_order_status_uses_request_id(self):
         session = FakeSession({"provider": "gmx-v2", "requestId": "request-1", "status": {"status": "executed"}})
