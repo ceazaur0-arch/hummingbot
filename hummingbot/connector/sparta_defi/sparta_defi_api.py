@@ -136,7 +136,7 @@ class SpartaDefiAPI:
         if chain_id not in self.EVM_GMX_CHAIN_IDS:
             raise ValueError("SPARTA GMX V2 market data is available on Arbitrum and Avalanche only.")
         return await self._request(
-            "GET", "/api/v1/defi/perps/evm/markets", params={"chainId": chain_id}
+            "GET", "/api/v1/defi/evm/gmx/markets", params={"chainId": chain_id}
         )
 
     async def get_evm_perps_positions(self, chain_id: int, address: str) -> Dict[str, Any]:
@@ -146,8 +146,75 @@ class SpartaDefiAPI:
             raise ValueError("A valid EVM wallet address is required.")
         return await self._request(
             "GET",
-            "/api/v1/defi/perps/evm/positions",
+            "/api/v1/defi/evm/gmx/positions",
             params={"chainId": chain_id, "address": address},
+        )
+
+    async def prepare_evm_gmx_order(self, request: Mapping[str, Any]) -> Dict[str, Any]:
+        """Prepare a GMX V2 Express order; returned EIP-712 data must be signed locally."""
+        self._validate_operation_request(request)
+        chain_id = request.get("chainId")
+        from_address = request.get("from")
+        if chain_id not in self.EVM_GMX_CHAIN_IDS:
+            raise ValueError("GMX V2 orders are available on Arbitrum and Avalanche only.")
+        if not isinstance(from_address, str) or not re.fullmatch(r"0x[0-9a-fA-F]{40}", from_address):
+            raise ValueError("A valid EVM from wallet is required.")
+        if request.get("kind") not in {"increase", "decrease"}:
+            raise ValueError("GMX order kind must be increase or decrease.")
+        if request.get("direction") not in {"long", "short"}:
+            raise ValueError("GMX direction must be long or short.")
+        if not isinstance(request.get("symbol"), str) or not request["symbol"].strip():
+            raise ValueError("A GMX market symbol is required.")
+        if not isinstance(request.get("sizeUsd"), str) or not re.fullmatch(r"\\d{1,78}", request["sizeUsd"]) or int(request["sizeUsd"]) <= 0:
+            raise ValueError("sizeUsd must be a positive integer in GMX USD-30 units.")
+        if request["kind"] == "increase":
+            if request.get("collateralToken") != "USDC":
+                raise ValueError("GMX increase orders currently require USDC collateral.")
+            if not isinstance(request.get("collateralAmount"), str) or not re.fullmatch(r"\\d{1,78}", request["collateralAmount"]) or int(request["collateralAmount"]) <= 0:
+                raise ValueError("collateralAmount must be positive USDC base units.")
+        result = await self._request(
+            "POST", "/api/v1/defi/evm/gmx/prepare-order", body=request
+        )
+        payload = result.get("payload")
+        if (
+            result.get("payloadType") != "typed-data"
+            or not isinstance(payload, Mapping)
+            or not isinstance(payload.get("batchParams"), Mapping)
+            or not isinstance(payload.get("relayParams"), Mapping)
+            or not isinstance(result.get("requestId"), str)
+            or not isinstance(result.get("idempotencyKey"), str)
+            or result.get("chainId") != chain_id
+            or str(result.get("from", "")).lower() != from_address.lower()
+        ):
+            raise SpartaDefiAPIError("SPARTA returned an incomplete or mismatched GMX typed-data preparation.")
+        return result
+
+    async def submit_evm_gmx_order(
+        self, chain_id: int, from_address: str, request_id: str, signature: str
+    ) -> Dict[str, Any]:
+        """Relay a locally generated EIP-712 signature; private keys are never sent."""
+        if chain_id not in self.EVM_GMX_CHAIN_IDS:
+            raise ValueError("GMX V2 orders are available on Arbitrum and Avalanche only.")
+        if not re.fullmatch(r"0x[0-9a-fA-F]{40}", from_address or ""):
+            raise ValueError("A valid EVM from wallet is required.")
+        if not isinstance(request_id, str) or not request_id or len(request_id) > 160:
+            raise ValueError("A valid GMX requestId is required.")
+        if not re.fullmatch(r"0x[0-9a-fA-F]{130}", signature or ""):
+            raise ValueError("A 65-byte EIP-712 signature is required.")
+        return await self._request(
+            "POST",
+            "/api/v1/defi/evm/gmx/submit-order",
+            body={"chainId": chain_id, "from": from_address, "requestId": request_id, "signature": signature},
+        )
+
+    async def get_evm_gmx_order_status(self, chain_id: int, request_id: str) -> Dict[str, Any]:
+        if chain_id not in self.EVM_GMX_CHAIN_IDS:
+            raise ValueError("GMX V2 order status is available on Arbitrum and Avalanche only.")
+        if not isinstance(request_id, str) or not request_id or len(request_id) > 160:
+            raise ValueError("A valid GMX requestId is required.")
+        return await self._request(
+            "GET", "/api/v1/defi/evm/gmx/order-status",
+            params={"chainId": chain_id, "requestId": request_id},
         )
 
     async def get_kamino_markets(self) -> Dict[str, Any]:
